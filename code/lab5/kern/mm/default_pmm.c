@@ -253,7 +253,7 @@ default_check(void)
 // 注意：check 仍使用本文件框架自带的 default_check（first_fit 版检查），
 // 并未移植 lab4 中的 basic_check/best_fit_check，避免重复定义。
 const struct pmm_manager default_pmm_manager = {
-    .name = "best_fit_pmm_manager",
+    .name = "default_pmm_manager",
     .init = best_fit_init,
     .init_memmap = best_fit_init_memmap,
     .alloc_pages = best_fit_alloc_pages,

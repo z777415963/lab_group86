@@ -116,6 +116,9 @@ void interrupt_handler(struct trapframe *tf) {
     if (cause == IRQ_S_TIMER) {
         clock_set_next_event();
         ticks++;
+        if (current != NULL) {
+            current->need_resched = 1;
+        }
 
         if (ticks % TICK_NUM == 0) {
             if (ticks == TICK_NUM) {
@@ -178,8 +181,9 @@ void interrupt_handler(struct trapframe *tf) {
 void exception_handler(struct trapframe *tf) {
     switch (tf->cause) {
     case CAUSE_USER_ECALL:
+    case CAUSE_SUPERVISOR_ECALL:
         // ecall is always a 32-bit instruction. Skip it before dispatching so
-        // the process resumes at the instruction following the system call.
+        // execution resumes at the instruction following the system call.
         tf->epc += 4;
         syscall();
         break;

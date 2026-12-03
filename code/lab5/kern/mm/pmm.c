@@ -682,3 +682,31 @@ static int get_pgtable_items(size_t left, size_t right, size_t start,
     }
     return 0;
 }
+
+void
+print_pgdir(void)
+{
+    uintptr_t satp = read_csr(satp);
+    pde_t *root = (pde_t *)KADDR((satp & SATP64_PPN) << PGSHIFT);
+    cprintf("Page table root: %p\n", root);
+    for (size_t i = 0; i < NPDEENTRY; i++) {
+        if (!(root[i] & PTE_V)) continue;
+        cprintf("L2[%lu] = %016lx\n", (unsigned long)i, (unsigned long)root[i]);
+        if (root[i] & (PTE_R | PTE_W | PTE_X)) continue;
+        pde_t *middle = page2kva(pde2page(root[i]));
+        for (size_t j = 0; j < NPDEENTRY; j++) {
+            if (!(middle[j] & PTE_V)) continue;
+            cprintf("  L1[%lu:%lu] = %016lx\n", (unsigned long)i,
+                    (unsigned long)j, (unsigned long)middle[j]);
+            if (middle[j] & (PTE_R | PTE_W | PTE_X)) continue;
+            pte_t *leaf = page2kva(pde2page(middle[j]));
+            for (size_t k = 0; k < NPTEENTRY; k++) {
+                if (leaf[k] & PTE_V) {
+                    cprintf("    L0[%lu:%lu:%lu] = %016lx\n",
+                            (unsigned long)i, (unsigned long)j,
+                            (unsigned long)k, (unsigned long)leaf[k]);
+                }
+            }
+        }
+    }
+}

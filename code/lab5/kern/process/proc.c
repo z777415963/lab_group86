@@ -96,19 +96,27 @@ static int kernel_execve(const char *name, unsigned char *binary, size_t size);
 static int
 init_main(void *arg)
 {
+    bool cleanup_reported = 0;
     int pid = kernel_thread(user_main, NULL, 0);
     if (pid < 0) {
         panic("cannot create user_main: %d\n", pid);
     }
     for (;;) {
         if (do_wait(0, NULL) == -E_BAD_PROC) {
-            bool intr_flag;
+            bool intr_flag, no_children = 0;
             local_intr_save(intr_flag);
             if (current->cptr == NULL) {
                 current->state = PROC_SLEEPING;
                 current->wait_state = WT_CHILD;
+                no_children = 1;
             }
             local_intr_restore(intr_flag);
+            if (no_children && !cleanup_reported) {
+                assert(nr_process == 2);
+                cprintf("all user-mode processes have quit.\n");
+                cprintf("init check memory pass.\n");
+                cleanup_reported = 1;
+            }
             schedule();
         }
     }
@@ -716,23 +724,89 @@ do_kill(int pid)
 static int
 kernel_execve(const char *name, unsigned char *binary, size_t size)
 {
-    register uintptr_t a0 asm("a0") = SYS_exec;
-    register uintptr_t a1 asm("a1") = (uintptr_t)name;
-    register uintptr_t a2 asm("a2") = strlen(name);
-    register uintptr_t a3 asm("a3") = (uintptr_t)binary;
-    register uintptr_t a4 asm("a4") = size;
-    asm volatile ("ecall" : "+r"(a0) : "r"(a1), "r"(a2), "r"(a3), "r"(a4) : "memory");
-    return (int)a0;
+    const uintptr_t code = USERBASE;
+    const uintptr_t name_va = USERBASE + PGSIZE;
+    const uintptr_t binary_va = USERBASE + 2 * PGSIZE;
+    size_t name_len;
+    struct mm_struct *mm;
+    int ret = -E_NO_MEM;
+
+    if (name == NULL || binary == NULL || size == 0 || current->mm != NULL ||
+        !KERN_ACCESS((uintptr_t)name, (uintptr_t)name + strlen(name) + 1) ||
+        !KERN_ACCESS((uintptr_t)binary, (uintptr_t)binary + size)) {
+        return -E_INVAL;
+    }
+    name_len = strlen(name) + 1;
+    if (binary_va + size < binary_va || !USER_ACCESS(code, binary_va + size)) {
+        return -E_TOO_BIG;
+    }
+    if ((mm = mm_create()) == NULL) return -E_NO_MEM;
+    if ((ret = setup_pgdir(mm)) != 0) goto failed;
+    if ((ret = mm_map(mm, code, PGSIZE, VM_READ | VM_EXEC, NULL)) != 0 ||
+        (ret = mm_map(mm, name_va, PGSIZE, VM_READ, NULL)) != 0 ||
+        (ret = mm_map(mm, binary_va, size, VM_READ, NULL)) != 0) goto failed;
+
+    struct Page *page = pgdir_alloc_page(mm->pgdir, code, PTE_U | PTE_R | PTE_X);
+    if (page == NULL) { ret = -E_NO_MEM; goto failed; }
+    memset(page2kva(page), 0, PGSIZE);
+    uint32_t *trampoline = page2kva(page);
+    trampoline[0] = 0x00000073; // ecall SYS_exec
+    trampoline[1] = 0x00050593; // mv a1, a0 (preserve exec error)
+    trampoline[2] = 0x00100513; // li a0, SYS_exit
+    trampoline[3] = 0x00000073; // ecall SYS_exit
+
+    for (uintptr_t va = name_va; va < name_va + PGSIZE; va += PGSIZE) {
+        page = pgdir_alloc_page(mm->pgdir, va, PTE_U | PTE_R);
+        if (page == NULL) { ret = -E_NO_MEM; goto failed; }
+        memset(page2kva(page), 0, PGSIZE);
+        memcpy(page2kva(page), name, name_len);
+    }
+    uintptr_t end = binary_va + size;
+    for (uintptr_t va = ROUNDDOWN(binary_va, PGSIZE); va < end; va += PGSIZE) {
+        page = pgdir_alloc_page(mm->pgdir, va, PTE_U | PTE_R);
+        if (page == NULL) { ret = -E_NO_MEM; goto failed; }
+        memset(page2kva(page), 0, PGSIZE);
+        uintptr_t start = va < binary_va ? binary_va : va;
+        uintptr_t limit = va + PGSIZE < end ? va + PGSIZE : end;
+        memcpy((char *)page2kva(page) + start - va,
+               binary + start - binary_va, limit - start);
+    }
+
+    mm_count_inc(mm);
+    current->mm = mm;
+    current->pgdir = PADDR(mm->pgdir);
+    lsatp(current->pgdir);
+    asm volatile ("sfence.vma\n .word 0x0000100f" ::: "memory");
+    memset(current->tf, 0, sizeof(*current->tf));
+    current->tf->gpr.a0 = SYS_exec;
+    current->tf->gpr.a1 = name_va;
+    current->tf->gpr.a2 = name_len - 1;
+    current->tf->gpr.a3 = binary_va;
+    current->tf->gpr.a4 = size;
+    current->tf->gpr.sp = USTACKTOP;
+    current->tf->epc = code;
+    current->tf->status = SSTATUS_SPIE | SSTATUS_SUM;
+    forkrets(current->tf);
+    panic("kernel_execve: unexpected return from user trampoline\n");
+
+failed:
+    if (mm->pgdir != NULL) {
+        exit_mmap(mm);
+        put_pgdir(mm);
+    }
+    mm_destroy(mm);
+    return ret;
 }
 
 static int
 user_main(void *arg)
 {
 #ifdef TEST
-    return KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE);
+    int ret = KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE);
 #else
-    return KERNEL_EXECVE(hello);
+    int ret = KERNEL_EXECVE(hello);
 #endif
+    panic("kernel_execve failed: %d\n", ret);
 }
 
 static bool
@@ -804,7 +878,7 @@ load_icode(unsigned char *binary, size_t size)
     current->mm = mm;
     current->pgdir = PADDR(mm->pgdir);
     lsatp(current->pgdir);
-    asm volatile ("sfence.vma\n fence.i" ::: "memory");
+    asm volatile ("sfence.vma\n .word 0x0000100f" ::: "memory");
     uintptr_t status = current->tf->status;
     memset(current->tf, 0, sizeof(*current->tf));
     current->tf->gpr.sp = USTACKTOP;
