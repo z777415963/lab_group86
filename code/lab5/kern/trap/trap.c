@@ -177,6 +177,12 @@ void interrupt_handler(struct trapframe *tf) {
 //lab5 function1 YOUR CODE update exception_handler
 void exception_handler(struct trapframe *tf) {
     switch (tf->cause) {
+    case CAUSE_USER_ECALL:
+        // ecall is always a 32-bit instruction. Skip it before dispatching so
+        // the process resumes at the instruction following the system call.
+        tf->epc += 4;
+        syscall();
+        break;
     case CAUSE_ILLEGAL_INSTRUCTION:
         cprintf("Illegal instruction at 0x%016lx\n", (unsigned long)tf->epc);
         advance_epc(tf);
