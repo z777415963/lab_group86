@@ -333,3 +333,45 @@ interrupt_handler
   - Pre-Condition：调度器初始化阶段。
 
   - Post-Condition：系统使用 `stride_sched_class`；编译通过且运行 `priority.c` 时，各优先级进程获得的时间片比例与优先级大致一致。
+
+
+---
+
+## 模块二：Round-Robin 调度类（2413498）
+
+### 提示词 2-1：补全默认 RR 调度器
+
+[PROMPT]
+
+请严格依据操作系统 Lab 6 调度框架，在 code/lab6/kern/schedule/default_sched.c 的 //lab6 function2 YOUR CODE 位置实现 Round-Robin 调度类。必须实现 RR_init、RR_enqueue、RR_dequeue、RR_pick_next、RR_proc_tick，并导出 default_sched_class。仅修改模块二文件，不修改模块一、模块三或公共接口。
+
+[RELY]
+
+- struct run_queue 包含循环链表哨兵 run_list、进程数 proc_num 和最大时间片 max_time_slice；MAX_TIME_SLICE 为默认时间片。
+- struct proc_struct 包含 rq、run_link、time_slice 和 need_resched。
+- 可使用 list_init、list_empty、list_add_before、list_del_init、list_next、le2proc 与 assert。
+- schedule() 会把仍可运行的当前进程重新入队，调用 pick_next() 选择进程，再调用 dequeue() 将其移出运行队列。
+- sched_class_proc_tick() 会在时钟中断中把当前非 idle 进程交给本函数的 proc_tick()。
+
+[GUARANTEE]
+
+只实现以下模块二私有函数和调度类对象，不新增或修改公共接口：
+
+~~~c
+static void RR_init(struct run_queue *rq);
+static void RR_enqueue(struct run_queue *rq, struct proc_struct *proc);
+static void RR_dequeue(struct run_queue *rq, struct proc_struct *proc);
+static struct proc_struct *RR_pick_next(struct run_queue *rq);
+static void RR_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+struct sched_class default_sched_class;
+~~~
+
+[SPECIFICATION]
+
+- RR_init：初始化空的循环链表；令 proc_num=0，并把 max_time_slice 设为 MAX_TIME_SLICE。
+- RR_enqueue：要求进程当前不在任何运行队列；将 run_link 插到队尾；当 time_slice==0 或超过队列上限时重置为 max_time_slice；设置 proc->rq；proc_num 加一。
+- RR_dequeue：要求进程确实位于当前队列；使用 list_del_init 摘除并重新初始化链表结点；清空 proc->rq；proc_num 减一且不得下溢。
+- RR_pick_next：空队列返回 NULL；否则返回队首进程，不在本函数内出队。
+- RR_proc_tick：时间片大于零时递减；减到零后设置 proc->need_resched=1，由统一调度入口完成切换。
+- default_sched_class.name 必须为 "RR_scheduler"，五个函数指针必须全部指向上述实现。
+- 队尾插入、队首选取保证 FIFO 轮转；不得在 RR 模块直接调用 schedule()；保留 lab6 标记并将 YOUR CODE 替换为 2413498。
