@@ -239,3 +239,97 @@ interrupt_handler
   current->need_resched = 1；保留 ticks 递增与 ticks % TICK_NUM 打印逻辑；
   保留 lab6 标记并将 `YOUR CODE` 替换为 `2412412`。
 ```
+
+# 功能模块三：Stride Scheduling 调度算法
+
+[PROMPT]
+
+**任务**：在 uCore 工程中实现 Stride Scheduling 调度算法，补全 `kern/schedule/default_sched_stride.c` 中的 `//lab6 function3 YOUR CODE` 标记处，并在 `sched_init()` 中将当前调度类切换为 `stride_sched_class`。
+
+**操作要求**：直接修改项目实际文件，保留现有框架与注释；仅在目标位置实现调度算法及必要的调度类切换，不修改无关模块。允许新增 `static` 辅助函数（如步长计算），不得改变对外接口签名。
+
+**输出要求**：按以下 `[RELY]`、`[GUARANTEE]`、`[SPECIFICATION]` 完成代码修改与编译验证；完成后说明修改点及 `priority.c` 测试下的调度比例观察结果。
+
+[RELY]
+
+- **头文件与宏**：`sched.h`、`proc.h`、`skew_heap.h`、`defs.h`、`assert.h`；`BIG_STRIDE`（若本仓库未定义，需核对现有定义后再使用，典型值为 `0x7FFFFFFF` 或 `INT_MAX` 级有符号差值兼容常量）。
+
+- **数据结构**：
+
+  - `struct sched_class`（含 `name`、`init`、`enqueue`、`dequeue`、`pick_next`、`proc_tick`）。
+
+  - `struct run_queue`（含 `run_list`、`proc_num`、`lab6_run_pool`、`lab6_run_pool_size` 等字段，以本仓库实际声明为准）。
+
+  - `struct proc_struct`（含 `rq`、`time_slice`、`need_resched`、`lab6_run_pool`、`lab6_stride`、`lab6_priority` 等字段，以本仓库实际声明为准）。
+
+- **已有函数与工具**：`skew_heap_init()`、`skew_heap_insert()`、`skew_heap_remove()`、`le2proc(le, member)`、`assert()`、`sched_init()`（需核对所在文件并切换调度类）。
+
+[GUARANTEE]
+
+- 必须实现（位于 `kern/schedule/default_sched_stride.c`）：
+
+  - `static int proc_stride_comp_f(void *a, void *b)`
+
+  - `static void stride_init(struct run_queue *rq)`
+
+  - `static void stride_enqueue(struct run_queue *rq, struct proc_struct *proc)`
+
+  - `static void stride_dequeue(struct run_queue *rq, struct proc_struct *proc)`
+
+  - `static struct proc_struct *stride_pick_next(struct run_queue *rq)`
+
+  - `static void stride_proc_tick(struct run_queue *rq, struct proc_struct *proc)`
+
+  - `struct sched_class stride_sched_class`（绑定上述 5 项调度操作：`init`、`enqueue`、`dequeue`、`pick_next`、`proc_tick`）。
+
+- 必须修改：
+
+  - `sched_init()`：将调度类指针指向 `&stride_sched_class`，替代默认 RR 调度类。
+
+- 允许新增：模块内 `static` 辅助函数（如根据 `lab6_priority` 计算 `stride_step`）。
+
+[SPECIFICATION]
+
+- `proc_stride_comp_f(void *a, void *b)`
+
+  - Pre-Condition：`a`、`b` 指向 `struct proc_struct` 内嵌的 `skew_heap_entry`（`lab6_run_pool`）。
+
+  - Post-Condition：返回有符号比较结果，使斜堆按 `lab6_stride` 升序排列；使用有符号差值 `(int32_t)(p->lab6_stride - q->lab6_stride)` 兼容无符号绕回溢出。
+
+- `stride_init(struct run_queue *rq)`
+
+  - Pre-Condition：`rq` 非空。
+
+  - Post-Condition：`list_init(&(rq->run_list))`、`rq->lab6_run_pool = NULL`、`rq->proc_num = 0`。
+
+- `stride_enqueue(struct run_queue *rq, struct proc_struct *proc)`
+
+  - Pre-Condition：`rq`、`proc` 非空；若 `proc->time_slice` 非法或为 0，按框架约定重置（需核对 `sched.h` / `default_sched.c` 惯例）。
+
+  - Post-Condition：`proc->lab6_run_pool` 插入 `rq->lab6_run_pool`，`proc->rq = rq`，`rq->proc_num` 加 1。
+
+  - Case 1（`lab6_priority == 0`）：视为最小优先级处理（如钳位为 `1` 或 `MAX_PRIORITY` 对应步长），避免除零。
+
+- `stride_dequeue(struct run_queue *rq, struct proc_struct *proc)`
+
+  - Pre-Condition：`rq`、`proc` 非空且已在 `rq` 中。
+
+  - Post-Condition：从 `rq->lab6_run_pool` 移除 `proc->lab6_run_pool`，`proc->rq = NULL`，`rq->proc_num` 减 1。
+
+- `stride_pick_next(struct run_queue *rq)`
+
+  - Pre-Condition：`rq` 非空。
+
+  - Post-Condition：若 `rq->lab6_run_pool == NULL`，返回 `NULL`；否则取出 `lab6_stride` 最小的进程 `p`，按 `BIG_STRIDE / priority` 更新 `p->lab6_stride`（注意无符号溢出与零优先级保护），返回 `p`。
+
+- `stride_proc_tick(struct run_queue *rq, struct proc_struct *proc)`
+
+  - Pre-Condition：`rq`、`proc` 非空。
+
+  - Post-Condition：`proc->time_slice` 递减；当 `proc->time_slice <= 0` 时设置 `proc->need_resched = 1`。
+
+- `sched_init()` 切换
+
+  - Pre-Condition：调度器初始化阶段。
+
+  - Post-Condition：系统使用 `stride_sched_class`；编译通过且运行 `priority.c` 时，各优先级进程获得的时间片比例与优先级大致一致。
