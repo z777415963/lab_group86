@@ -116,6 +116,7 @@ init_main(void *arg)
                 cprintf("all user-mode processes have quit.\n");
                 cprintf("init check memory pass.\n");
                 cleanup_reported = 1;
+                panic("initproc exit.\n");
             }
             schedule();
         }
@@ -822,7 +823,7 @@ user_main(void *arg)
 #ifdef TEST
     int ret = KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE);
 #else
-    int ret = KERNEL_EXECVE(hello);
+    int ret = KERNEL_EXECVE(priority);
 #endif
     panic("kernel_execve failed: %d\n", ret);
 }

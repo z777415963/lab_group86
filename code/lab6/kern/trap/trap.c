@@ -18,6 +18,7 @@
 #include <proc.h>
 
 #define TICK_NUM 100
+#define EOT_TICKS 300
 
 static void print_ticks()
 {
@@ -125,7 +126,7 @@ void interrupt_handler(struct trapframe *tf) {
         }
 
         if (ticks % TICK_NUM == 0) {
-            if (ticks == TICK_NUM) {
+            if (ticks == EOT_TICKS) {
                 print_ticks();
             } else {
                 cprintf("ticks=%d\n", (int)ticks);
